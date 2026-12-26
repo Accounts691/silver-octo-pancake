@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4 Telefon Kapışması</title>
+<style>
+body{margin:0;background:#111827;color:#f9fafb;font:17px system-ui,sans-serif;text-align:center}
+main{max-width:420px;margin:auto;padding:16px}
+button,input{font:inherit;width:100%;box-sizing:border-box;padding:14px;margin:6px 0;border-radius:12px;border:0}
+button{background:#374151;color:#fff;font-weight:700;touch-action:manipulation;user-select:none}
+.g{background:#16a34a}.r{background:#dc2626}.big{height:220px;font-size:32px}
+.c{background:#1f2937;border-radius:12px;padding:12px;margin:8px 0}
+</style></head><body><main id="a"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const A=document.getElementById('a'),PRE='kapisma4-';
+let peer,hostConn,isHost=false,me='',code='',name='',conns={},S={players:[],scores:{}},R=null,T=[];
+const G={
+ sure:['⏱️ Saniye Tutma','Herkese gizli bir hedef süre verilir. Yeşile bas, içinden say, kırmızıya basıp durdur. Ekranda sayaç yoktur. Hedefe en yakın olan kazanır.'],
+ refleks:['⚡ Refleks','Ekran kırmızıyken bekle, yeşil olunca hemen bas. Erken basan yanar. En hızlı kazanır.'],
+ tik:['👆 Tık Yarışı','Başladıktan sonra 5 saniyede en çok basan kazanır.'],
+ nokta:['🔵 Nokta Tahmini','Noktalar 1,5 saniye görünür. Sayısını tahmin et. En yakın kazanır.'],
+ mat:['➗ Hızlı Matematik','Doğru cevabı en hızlı veren kazanır. Yanlış cevap yanar.'],
+ renk:['🎨 Renk Tuzağı','Yazının anlamına değil RENGİNE bas. Doğru ve en hızlı olan kazanır.'],
+ tek:['🎯 En Küçük Tek Sayı','1-10 arası bir sayı seç. Kimsenin seçmediği en küçük sayıyı seçen kazanır.'],
+ ort:['🧠 Ortalamanın 2/3’ü','0-100 arası sayı yaz. Tüm sayıların ortalamasının 2/3’üne en yakın olan kazanır.'],
+ imp:['🕵️ Imposter','En az 3 kişi. Biri imposterdır ve kelimeyi bilmez. Sırayla sözlü olarak birer ipucu verin, sonra oylayın. Imposter tek başına en çok oyu alırsa diğerleri 1’er puan, yoksa imposter 2 puan alır.']
+};
+const WORDS=['Deniz','Pizza','Okul','Futbol','Hastane','Uçak','Sinema','Düğün','Market','Gitar','Berber','Kamp'];
+const COL={KIRMIZI:'#ef4444',MAVİ:'#3b82f6',YEŞİL:'#22c55e',SARI:'#eab308'};
+const rnd=n=>Math.floor(Math.random()*n),pick=a=>a[rnd(a.length)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const nm=id=>esc((S.players.find(p=>p.id===id)||{}).name||'?');
+const later=(f,ms)=>T.push(setTimeout(f,ms));
+const clear=()=>{T.forEach(clearTimeout);T=[]};
+function show(h){A.innerHTML=h}
+function btn(t,f,cls,down){const b=document.createElement('button');b.textContent=t;b.className=cls||'';b[down?'onpointerdown':'onclick']=()=>f(b);A.appendChild(b);return b}
+
+function home(msg){clear();show('<h1>4 Telefon Kapışması</h1><p>'+(msg||'')+'</p><input id="n" maxlength="12" placeholder="Adın"><input id="k" maxlength="4" inputmode="numeric" placeholder="Oda kodu (katılmak için)">');
+ btn('Oda Kur',()=>start(true),'g');btn('Odaya Katıl',()=>start(false));btn('📖 Kural Kitapçığı',()=>rules(()=>home()))}
+function rules(back){show('<h2>📖 Kurallar</h2><div class="c">Bir kişi oda kurar, diğerleri kodla katılır. Oyunu oda kuran seçer. Her turun kazananı puan alır. Herkes bitirince sonuçlar açıklanır. Telefonları birbirinize göstermeyin.</div>'+Object.values(G).map(g=>'<div class="c"><b>'+g[0]+'</b><br>'+g[1]+'</div>').join(''));btn('Geri',back)}
+
+function start(h){name=document.getElementById('n').value.trim()||'Oyuncu';const k=document.getElementById('k').value.trim();
+ if(!h&&k.length!==4)return home('4 haneli kodu yaz.');
+ if(peer)peer.destroy();
+ isHost=h;code=h?String(1000+rnd(9000)):k;show('<p>Bağlanıyor...</p>');btn('Vazgeç',()=>{peer.destroy();home()});
+ peer=h?new Peer(PRE+code):new Peer();
+ peer.on('error',()=>{peer.destroy();home('Bağlanılamadı. Kodu ve interneti kontrol edip tekrar dene.')});
+ peer.on('open',id=>{me=id;
+  if(h){S={players:[{id,name}],scores:{[id]:0}};R=null;lobby();peer.on('connection',join)}
+  else{hostConn=peer.connect(PRE+code,{reliable:true});hostConn.on('open',()=>hostConn.send({t:'join',name}));hostConn.on('data',handle);hostConn.on('close',()=>{peer.destroy();home('Oda kapandı.')})}})}
+function join(c){c.on('data',m=>{
+  if(m.t==='join'){if(S.players.length>=4||R){c.send({t:'full'});return}conns[c.peer]=c;S.players.push({id:c.peer,name:String(m.name).slice(0,12)});S.scores[c.peer]=0;sync()}
+  else if(m.t==='ans'&&conns[c.peer])take(c.peer,m.v,m.n)});
+ c.on('close',()=>{if(!conns[c.peer])return;delete conns[c.peer];S.players=S.players.filter(p=>p.id!==c.peer);if(R){delete R.ans[c.peer];check();if(R)return}sync()})}
+function send(id,m){if(id===me)handle(m);else if(conns[id])conns[id].send(m)}
+function sync(){S.players.forEach(p=>send(p.id,{t:'lobby',S}))}
+function handle(m){
+ if(m.t==='lobby'){S=m.S;lobby()}
+ else if(m.t==='full'){peer.destroy();home('Oda dolu ya da tur devam ediyor.')}
+ else if(m.t==='round'){S=m.S;play(m)}
+ else if(m.t==='res'){S=m.S;result(m)}}
+
+function lobby(){clear();show('<h2>Oda: '+code+'</h2><div class="c">'+S.players.map(p=>esc(p.name)+' — '+(S.scores[p.id]||0)+' puan').join('<br>')+'</div>');
+ if(isHost)Object.keys(G).forEach(k=>btn(G[k][0],()=>newRound(k)));else A.insertAdjacentHTML('beforeend','<p>Oda kuran oyun seçiyor...</p>');
+ btn('📖 Kurallar',()=>rules(lobby))}
+
+let roundNo=0;
+function newRound(g){const P=S.players;if(P.length<(g==='imp'?3:2))return alert(g==='imp'?'En az 3 kişi lazım':'En az 2 kişi lazım');
+ R={g,n:++roundNo,ans:{},d:{}};const d={};
+ if(g==='refleks')d.wait=2000+rnd(4000);
+ if(g==='nokta')d.pts=Array.from({length:20+rnd(40)},()=>[5+rnd(90),5+rnd(90)]);
+ if(g==='mat'){d.x=11+rnd(30);d.y=3+rnd(9);d.z=2+rnd(30)}
+ if(g==='renk'){const k=Object.keys(COL);d.word=pick(k);d.col=pick(k.filter(c=>c!==d.word))}
+ if(g==='imp'){d.imp=pick(P).id;d.word=pick(WORDS)}
+ R.d=d;P.forEach(p=>{const own={...d};
+  if(g==='sure'){own.goal=(100+rnd(900))/100;(R.goals=R.goals||{})[p.id]=own.goal}
+  if(g==='imp'){if(p.id===d.imp)own.word=null;delete own.imp}
+  send(p.id,{t:'round',g,n:R.n,d:own,S})})}
+
+function play(m){clear();const{g,d,n}=m;let done=false;
+ const ans=v=>{if(done)return;done=true;clear();show('<h2>Gönderildi ✔</h2><p>Diğerleri bekleniyor...</p>');if(isHost)take(me,v,n);else hostConn.send({t:'ans',v,n})};
+ const head=x=>show('<h2>'+G[g][0]+'</h2>'+(x||''));
+ const number=(min,max)=>{A.insertAdjacentHTML('beforeend','<input id="v" type="number" inputmode="numeric">');btn('Gönder',()=>{const s=document.getElementById('v').value,v=+s;if(s!==''&&v>=min&&v<=max)ans(v)},'g')};
+ if(g==='sure'){head('<p>Hedefin</p><h1>'+d.goal.toFixed(2)+' saniye</h1>');btn('BAŞLA',b=>{const t=performance.now();b.remove();btn('DURDUR',()=>ans((performance.now()-t)/1000),'r big',true)},'g big',true)}
+ if(g==='refleks'){head('<p>Yeşili bekle!</p>');let t=0;const b=btn('BEKLE',()=>ans(t?performance.now()-t:-1),'r big',true);later(()=>{t=performance.now();b.className='g big';b.textContent='BAS!'},d.wait)}
+ if(g==='tik'){head('<p>5 saniye</p>');let c=0,on=false;btn('BAŞLA',b=>{if(!on){on=true;b.textContent='BAS BAS!';b.className='r big';later(()=>ans(c),5000)}else c++},'g big',true)}
+ if(g==='nokta'){head('<svg viewBox="0 0 100 100" width="100%">'+d.pts.map(p=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2" fill="#60a5fa"/>').join('')+'</svg>');later(()=>{head('<p>Kaç nokta vardı?</p>');number(0,999)},1500)}
+ if(g==='mat'){head('<h1>'+d.x+' × '+d.y+' + '+d.z+'</h1>');const t=performance.now();number(0,9999);const send_=A.lastChild;send_.onclick=()=>{const s=document.getElementById('v').value;if(s!=='')ans(+s===d.x*d.y+d.z?(performance.now()-t)/1000:-1)}}
+ if(g==='renk'){head('<h1 style="color:'+COL[d.col]+'">'+d.word+'</h1>');const t=performance.now();Object.keys(COL).forEach(k=>btn(k,()=>ans(k===d.col?(performance.now()-t)/1000:-1),'',true))}
+ if(g==='tek'){head('<p>Bir sayı seç</p>');for(let i=1;i<=10;i++)btn(i,()=>ans(i))}
+ if(g==='ort'){head('<p>0-100 arası bir sayı</p>');number(0,100)}
+ if(g==='imp'){head('<div class="c"><h1>'+(d.word||'SEN IMPOSTERSIN')+'</h1></div><p>İpuçlarını söyleyin, sonra oy ver:</p>');S.players.filter(p=>p.id!==me).forEach(p=>btn(p.name,()=>ans(p.id)))}}
+
+function take(id,v,n){if(!R||n!==R.n)return;R.ans[id]=v;check()}
+function check(){const P=S.players;if(!R||!P.every(p=>p.id in R.ans))return;
+ const{g,d,ans}=R,ids=P.map(p=>p.id);let win=[],rows=[],note='',pts=1;
+ const best=score=>{const ok=ids.filter(i=>score(i)!==null);const m=Math.min(...ok.map(score));win=ok.filter(i=>score(i)===m);ok.sort((a,b)=>score(a)-score(b));rows=[...ok,...ids.filter(i=>!ok.includes(i))]};
+ let txt;
+ if(g==='sure'){best(i=>Math.abs(ans[i]-R.goals[i]));txt=i=>'hedef '+R.goals[i].toFixed(2)+' → '+ans[i].toFixed(2)+' sn (fark '+Math.abs(ans[i]-R.goals[i]).toFixed(2)+')'}
+ if(g==='refleks'){best(i=>ans[i]<0?null:ans[i]);txt=i=>ans[i]<0?'erken bastı':Math.round(ans[i])+' ms'}
+ if(g==='tik'){best(i=>-ans[i]);txt=i=>ans[i]+' tık'}
+ if(g==='nokta'){best(i=>Math.abs(ans[i]-d.pts.length));txt=i=>ans[i];note='Doğrusu: '+d.pts.length}
+ if(g==='mat'||g==='renk'){best(i=>ans[i]<0?null:ans[i]);txt=i=>ans[i]<0?'yanlış':ans[i].toFixed(2)+' sn'}
+ if(g==='tek'){best(i=>ids.filter(j=>ans[j]===ans[i]).length>1?null:ans[i]);txt=i=>ans[i]}
+ if(g==='ort'){const t=ids.reduce((s,i)=>s+ans[i],0)/ids.length*2/3;best(i=>Math.abs(ans[i]-t));txt=i=>ans[i];note='Hedef: '+t.toFixed(1)}
+ if(g==='imp'){const votes=i=>ids.filter(j=>ans[j]===i).length,x=d.imp;
+  const caught=ids.includes(x)&&ids.every(i=>i===x||votes(i)<votes(x));
+  win=caught?ids.filter(i=>i!==x):ids.filter(i=>i===x);pts=caught?1:2;rows=ids;
+  note='Imposter: '+nm(x)+(caught?' yakalandı!':' kaçtı!')+' Kelime: '+d.word;txt=i=>votes(i)+' oy'}
+ win.forEach(i=>S.scores[i]+=pts);
+ const out={t:'res',rows:rows.map(i=>[i,String(txt(i)),win.includes(i)]),note,S};R=null;P.forEach(p=>send(p.id,out))}
+
+function result(m){clear();show('<h2>Sonuçlar</h2><p>'+m.note+'</p>'+m.rows.map(r=>'<div class="c" style="background:'+(r[2]?'#166534':'#7f1d1d')+'"><b>'+(r[2]?'🏆 ':'')+nm(r[0])+'</b><br>'+esc(r[1])+'<br>Toplam: '+S.scores[r[0]]+'</div>').join(''));
+ if(isHost)btn('Devam',sync,'g');else A.insertAdjacentHTML('beforeend','<p>Oda kuran devam edecek...</p>')}
+home();
+</script></body></html>
